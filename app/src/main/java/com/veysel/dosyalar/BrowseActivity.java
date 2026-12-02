@@ -31,9 +31,10 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 
 public class BrowseActivity extends Activity {
-    static File clip;
+    static ArrayList<File> clip;
     static boolean clipMove;
     static final SparseArray<ArrayList<E>> CC = new SparseArray<>();
     static final String[] IC = {"📄", "📁", "🖼️", "🎬", "📕", "📦", "🎵", "📄"};
@@ -68,7 +69,11 @@ public class BrowseActivity extends Activity {
     ListView ll; GridView gv; AbsListView lv;
     Ad la, ga;
     TextView path, empty, count, gbtn;
-    View paste, newDir;
+    View paste, newDir, bRen, bInfo;
+    View[] nrm, sl;
+    HashSet<File> sel = new HashSet<>();
+    String ttl;
+    android.graphics.drawable.Drawable.ConstantState csN, csS;
     SharedPreferences sp;
 
     @Override protected void onCreate(Bundle b) {
@@ -77,7 +82,7 @@ public class BrowseActivity extends Activity {
         grid = sp.getBoolean("grid", false);
         thumbs = sp.getBoolean("thumb", false);
         cat = getIntent().getIntExtra("cat", 0);
-        String title = getIntent().getStringExtra("title");
+        ttl = getIntent().getStringExtra("title");
         if (cat == 0) root = cur = new File(getIntent().getStringExtra("path"));
         sort = cat == 0 ? 0 : 1;
 
@@ -92,20 +97,26 @@ public class BrowseActivity extends Activity {
         path = new TextView(this);
         path.setTextColor(U.TXT); path.setTextSize(18);
         path.setSingleLine(true); path.setEllipsize(TextUtils.TruncateAt.START);
-        path.setText(cat == 0 ? cur.getPath() : title);
+        path.setText(cat == 0 ? cur.getPath() : ttl);
         head.addView(path, new LinearLayout.LayoutParams(0, -2, 1f));
         paste = U.btn(this, "Yapıştır", v -> paste());
         newDir = U.btn(this, "Yeni klasör", v -> newFolder());
         gbtn = U.btn(this, "Izgara", v -> toggleGrid());
         View srt = U.btn(this, "Sırala", v -> sortDialog());
-        int m = U.dp(this, 8);
-        for (View x : new View[]{paste, newDir, gbtn, srt}) {
+        nrm = new View[]{paste, newDir, gbtn, srt};
+        bRen = U.btn(this, "Adlandır", v -> { File f = oneSel(); if (f != null) rename(f); }, 11);
+        bInfo = U.btn(this, "Bilgi", v -> { File f = oneSel(); if (f != null) info(f); }, 11);
+        sl = new View[]{U.btn(this, "Kopyala", v -> clipSel(false), 11), U.btn(this, "Taşı", v -> clipSel(true), 11),
+            U.btn(this, "Sil", v -> deleteSel(), 11), U.btn(this, "Paylaş", v -> shareSel(), 11), bRen, bInfo,
+            U.btn(this, "Tümü", v -> selAll(), 11), U.btn(this, "İptal", v -> clearSel(), 11)};
+        int m = U.dp(this, 6);
+        for (View[] g : new View[][]{nrm, sl}) for (View x : g) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
             lp.setMargins(m, 0, 0, 0);
             head.addView(x, lp);
         }
-        paste.setVisibility(View.GONE);
-        if (cat != 0) newDir.setVisibility(View.GONE);
+        csN = U.rect(U.CARD, U.dp(this, 12), 0, 0).getConstantState();
+        csS = U.rect(0xFF0B6A7A, U.dp(this, 12), 0, 0).getConstantState();
         page.addView(head);
 
         la = new Ad(false); ga = new Ad(true);
@@ -120,8 +131,8 @@ public class BrowseActivity extends Activity {
         gv.setVerticalSpacing(U.dp(this, 10));
         gv.setClipToPadding(false);
         gv.setDrawSelectorOnTop(true);
-        AdapterView.OnItemClickListener cl = (a, v, i, id) -> open(items.get(i));
-        AdapterView.OnItemLongClickListener lc = (a, v, i, id) -> { actions(items.get(i)); return true; };
+        AdapterView.OnItemClickListener cl = (a, v, i, id) -> { if (sel.isEmpty()) open(items.get(i)); else toggle(items.get(i)); };
+        AdapterView.OnItemLongClickListener lc = (a, v, i, id) -> { toggle(items.get(i)); return true; };
         for (AbsListView x : new AbsListView[]{ll, gv}) {
             x.setOnItemClickListener(cl);
             x.setOnItemLongClickListener(lc);
@@ -140,6 +151,7 @@ public class BrowseActivity extends Activity {
         page.addView(count);
         setContentView(page);
         mode();
+        selUi();
         load(null);
     }
 
@@ -186,14 +198,15 @@ public class BrowseActivity extends Activity {
         lv.requestFocus();
         empty.setVisibility(items.isEmpty() ? View.VISIBLE : View.GONE);
         empty.setText(scanning ? "Taranıyor…" : "Dosya yok");
-        count.setText(items.size() + " öğe  •  Uzun bas / Menü tuşu: işlemler");
-        paste.setVisibility(clip != null && cat == 0 ? View.VISIBLE : View.GONE);
+        count.setText(items.size() + " öğe  •  Uzun bas: seç  •  Menü: işlemler");
+        selUi();
     }
 
     void refresh(File focus) { CC.clear(); load(focus); }
 
     void load(final File focus) {
         final int t = ++tok;
+        sel.clear();
         if (cat == 0) {
             final File c = cur;
             path.setText(c.getPath());
@@ -247,6 +260,7 @@ public class BrowseActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
+        if (!sel.isEmpty()) { clearSel(); return; }
         if (cat == 0 && !cur.equals(root) && cur.getParentFile() != null) {
             File prev = cur;
             cur = cur.getParentFile();
@@ -257,7 +271,13 @@ public class BrowseActivity extends Activity {
     @Override public boolean onKeyDown(int k, KeyEvent e) {
         if (k == KeyEvent.KEYCODE_MENU) {
             int i = lv.getSelectedItemPosition();
-            if (i >= 0 && i < items.size()) actions(items.get(i));
+            if (sel.isEmpty()) {
+                if (i < 0 || i >= items.size()) return true;
+                sel.add(items.get(i).f);
+                selUi();
+                notifyAd();
+            }
+            selMenu();
             return true;
         }
         return super.onKeyDown(k, e);
@@ -291,18 +311,62 @@ public class BrowseActivity extends Activity {
 
     AlertDialog.Builder dlg() { return new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK); }
 
-    void actions(final E e) {
-        final File f = e.f;
-        String[] ops = {"Aç", "Yeniden adlandır", "Kopyala", "Taşı", "Sil", "Paylaş", "Bilgi"};
-        dlg().setTitle(e.name).setItems(ops, (d, i) -> {
-            switch (i) {
-                case 0: open(e); break;
-                case 1: rename(f); break;
-                case 2: clip = f; clipMove = false; toast("Kopyalandı. Hedef klasörde \"Yapıştır\"a bas"); paste.setVisibility(cat == 0 ? View.VISIBLE : View.GONE); break;
-                case 3: clip = f; clipMove = true; toast("Taşınacak. Hedef klasörde \"Yapıştır\"a bas"); paste.setVisibility(cat == 0 ? View.VISIBLE : View.GONE); break;
-                case 4: delete(f); break;
-                case 5: share(f); break;
-                default: info(f);
+    void notifyAd() { (grid ? ga : la).notifyDataSetChanged(); }
+
+    void selUi() {
+        boolean m = !sel.isEmpty();
+        for (View x : nrm) x.setVisibility(m ? View.GONE : View.VISIBLE);
+        for (View x : sl) x.setVisibility(m ? View.VISIBLE : View.GONE);
+        if (m) {
+            int v = sel.size() == 1 ? View.VISIBLE : View.GONE;
+            bRen.setVisibility(v); bInfo.setVisibility(v);
+            path.setText(sel.size() + " seçili");
+        } else {
+            path.setText(cat == 0 ? cur.getPath() : ttl);
+            newDir.setVisibility(cat == 0 ? View.VISIBLE : View.GONE);
+            paste.setVisibility(clip != null && cat == 0 ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    void toggle(E e) {
+        if (!sel.remove(e.f)) sel.add(e.f);
+        selUi(); notifyAd();
+    }
+
+    void selAll() { for (E e : items) sel.add(e.f); selUi(); notifyAd(); }
+    void clearSel() { sel.clear(); selUi(); notifyAd(); }
+
+    ArrayList<File> selList() {
+        ArrayList<File> l = new ArrayList<>();
+        for (E e : items) if (sel.contains(e.f)) l.add(e.f);
+        return l;
+    }
+
+    File oneSel() { ArrayList<File> l = selList(); return l.size() == 1 ? l.get(0) : null; }
+
+    void clipSel(boolean mv) {
+        ArrayList<File> l = selList();
+        if (l.isEmpty()) return;
+        clip = l; clipMove = mv;
+        sel.clear(); selUi(); notifyAd();
+        toast(l.size() + (mv ? " öğe taşınacak" : " öğe kopyalandı") + (cat == 0 ? ". Hedef klasörde \"Yapıştır\"a bas" : ". Bir klasör açıp \"Yapıştır\"a bas"));
+    }
+
+    void selMenu() {
+        final ArrayList<String> o = new ArrayList<>();
+        o.add("Kopyala"); o.add("Taşı"); o.add("Sil"); o.add("Paylaş");
+        if (sel.size() == 1) { o.add("Yeniden adlandır"); o.add("Bilgi"); }
+        o.add("Tümünü seç"); o.add("Seçimi kaldır");
+        dlg().setTitle(sel.size() + " öğe seçili").setItems(o.toArray(new String[0]), (d, i) -> {
+            switch (o.get(i)) {
+                case "Kopyala": clipSel(false); break;
+                case "Taşı": clipSel(true); break;
+                case "Sil": deleteSel(); break;
+                case "Paylaş": shareSel(); break;
+                case "Yeniden adlandır": { File f = oneSel(); if (f != null) rename(f); break; }
+                case "Bilgi": { File f = oneSel(); if (f != null) info(f); break; }
+                case "Tümünü seç": selAll(); break;
+                default: clearSel();
             }
         }).show();
     }
@@ -331,12 +395,16 @@ public class BrowseActivity extends Activity {
             }).show();
     }
 
-    void delete(final File f) {
-        dlg().setTitle("Silinsin mi?").setMessage(f.getName()).setNegativeButton("İptal", null)
+    void deleteSel() {
+        final ArrayList<File> l = selList();
+        if (l.isEmpty()) return;
+        dlg().setTitle(l.size() == 1 ? "Silinsin mi?" : l.size() + " öğe silinsin mi?")
+            .setMessage(l.size() == 1 ? l.get(0).getName() : "Seçili dosya ve klasörler kalıcı olarak silinecek")
+            .setNegativeButton("İptal", null)
             .setPositiveButton("Sil", (d, w) -> new Thread(() -> {
-                U.del(f);
+                for (File f : l) U.del(f);
                 runOnUiThread(() -> {
-                    if (f.equals(clip)) clip = null;
+                    if (clip != null) { clip.removeAll(l); if (clip.isEmpty()) clip = null; }
                     refresh(null);
                     toast("Silindi");
                 });
@@ -344,31 +412,47 @@ public class BrowseActivity extends Activity {
     }
 
     void paste() {
-        if (clip == null || cat != 0) return;
-        final File src = clip, dest = U.uniq(cur, src.getName());
+        if (clip == null || clip.isEmpty() || cat != 0) return;
+        final ArrayList<File> src = new ArrayList<>(clip);
         final boolean mv = clipMove;
-        if (src.isDirectory() && (cur.getPath() + "/").startsWith(src.getPath() + "/")) { toast("Klasör kendi içine yapıştırılamaz"); return; }
+        final File dir = cur;
+        for (File s : src) if (s.isDirectory() && (dir.getPath() + "/").startsWith(s.getPath() + "/")) { toast("Klasör kendi içine yapıştırılamaz"); return; }
         toast("İşleniyor…");
         new Thread(() -> {
-            boolean ok = false;
-            try {
-                if (mv) { if (!src.renameTo(dest)) { U.copy(src, dest); U.del(src); } }
-                else U.copy(src, dest);
-                ok = true;
-            } catch (Exception e) { }
-            final boolean r = ok;
+            int ok = 0;
+            File last = null;
+            for (File s : src) {
+                try {
+                    File d = U.uniq(dir, s.getName());
+                    if (mv) { if (!s.renameTo(d)) { U.copy(s, d); U.del(s); } }
+                    else U.copy(s, d);
+                    ok++; last = d;
+                } catch (Exception e) { }
+            }
+            final int n = ok;
+            final File lf = last;
             runOnUiThread(() -> {
-                toast(r ? "Tamamlandı" : "İşlem başarısız");
-                if (mv && r) clip = null;
-                refresh(dest);
+                toast(n == src.size() ? "Tamamlandı" : n + "/" + src.size() + " tamamlandı");
+                if (mv) clip = null;
+                refresh(lf);
             });
         }).start();
     }
 
-    void share(File f) {
-        if (f.isDirectory()) { toast("Klasör paylaşılamaz"); return; }
-        Intent in = new Intent(Intent.ACTION_SEND);
-        in.setType(FP.mime(f)).putExtra(Intent.EXTRA_STREAM, FP.uri(f)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    void shareSel() {
+        ArrayList<Uri> u = new ArrayList<>();
+        String mt = null;
+        for (File f : selList()) {
+            if (f.isDirectory()) continue;
+            u.add(FP.uri(f));
+            String m = FP.mime(f);
+            mt = mt == null ? m : mt.equals(m) ? mt : "*/*";
+        }
+        if (u.isEmpty()) { toast("Klasör paylaşılamaz"); return; }
+        Intent in;
+        if (u.size() == 1) { in = new Intent(Intent.ACTION_SEND); in.putExtra(Intent.EXTRA_STREAM, u.get(0)); }
+        else { in = new Intent(Intent.ACTION_SEND_MULTIPLE); in.putParcelableArrayListExtra(Intent.EXTRA_STREAM, u); }
+        in.setType(mt).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try { startActivity(Intent.createChooser(in, "Paylaş")); } catch (Exception e) { toast("Paylaşılamadı"); }
     }
 
@@ -418,8 +502,10 @@ public class BrowseActivity extends Activity {
             if (v == null) { h = new H(); v = g ? cell(c, h) : row(c, h); v.setTag(h); }
             else h = (H) v.getTag();
             E e = items.get(i);
+            boolean on = sel.contains(e.f);
             h.ic.setText(IC[e.type]);
-            h.nm.setText(e.name);
+            h.nm.setText(on ? "✓ " + e.name : e.name);
+            if (g) v.setBackground((on ? csS : csN).newDrawable()); else v.setBackgroundColor(on ? 0x4400B8D4 : 0);
             if (!g) h.sb.setText(sub(e));
             if (thumbs && (e.type == 2 || e.type == 3)) {
                 String k = e.f.getPath();

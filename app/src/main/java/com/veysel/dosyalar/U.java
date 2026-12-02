@@ -65,11 +65,13 @@ final class U {
         return s;
     }
 
-    static TextView btn(Context c, String t, View.OnClickListener l) {
+    static TextView btn(Context c, String t, View.OnClickListener l) { return btn(c, t, l, 16); }
+
+    static TextView btn(Context c, String t, View.OnClickListener l, int ph) {
         TextView v = new TextView(c);
         v.setText(t); v.setTextColor(TXT); v.setTextSize(15);
         v.setGravity(Gravity.CENTER);
-        v.setPadding(dp(c, 16), dp(c, 8), dp(c, 16), dp(c, 8));
+        v.setPadding(dp(c, ph), dp(c, 8), dp(c, ph), dp(c, 8));
         v.setFocusable(true); v.setClickable(true);
         v.setBackground(focusBg(c, CARD, dp(c, 10)));
         v.setOnClickListener(l);
